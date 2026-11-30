@@ -1,9 +1,13 @@
-# Publish an SDK release to npm as @witbitz/sdk (tools/sdk-npm.mjs). Started by hand only: Actions → npm-publish → Run workflow →
-# the version (a folder sdk/<version>/ of this repository). npm's TRUSTED PUBLISHING: no token is stored anywhere —
-# npm accepts this run because the package's settings name this repository and this file (npm-publish.yml). Renaming this file
-# breaks publishing until the package's Trusted Publisher entry is added again under the new name.
+# Publish SDK releases to npm as @witbitz/sdk (tools/sdk-npm.mjs). Runs BY ITSELF on every push to main that adds or touches a
+# release folder (sdk/<version>/manifest.json): each release npm does not have yet NEWER than npm's newest is published, oldest first; one npm
+# already has is skipped (a version on npm never changes). Can still be started by hand: Actions → npm-publish → Run workflow → the version.
+# npm's TRUSTED PUBLISHING: no token is stored anywhere — npm accepts this run because the package's settings name this repository
+# and this file (npm-publish.yml). Renaming this file breaks publishing until the package's Trusted Publisher entry is added again.
 name: npm-publish
 on:
+  push:
+    branches: [main]
+    paths: ['sdk/*/manifest.json', '.github/workflows/npm-publish.yml'] # a changed workflow also catches up on what npm lacks
   workflow_dispatch:
     inputs:
       version:
@@ -24,17 +28,35 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
       - name: npm 11.5.1 or later (trusted publishing needs it)
         run: npm install -g npm@^11.5.1 && npm --version
-      - name: Build the package from the release folder
+      - name: The package tool's own tests
+        run: node --test tools/sdk-npm.test.mjs
+      - name: Which versions — the one asked for, or every release folder newer than npm's latest
         env: { V: '${{ inputs.version }}' }
         run: |
-          case "$V" in *[!0-9A-Za-z.-]*|'') echo "not a version: $V"; exit 1;; esac
-          [ -f "sdk/$V/manifest.json" ] || { echo "no release folder sdk/$V"; exit 1; }
-          node tools/sdk-npm.mjs "$V" --out "$RUNNER_TEMP/pkg"
-      - name: The package is the release, byte for byte
-        env: { V: '${{ inputs.version }}' }
+          if [ -n "$V" ]; then want="$V"
+          else
+            # automatic: only releases NEWER than npm's newest — older folders never went to npm on purpose (1.0.0–4.2.0)
+            top="$(npm view @witbitz/sdk dist-tags.latest 2>/dev/null || true)"; [ -n "$top" ] || { echo "cannot read npm's latest"; exit 1; }
+            want="$(ls sdk | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | awk -v t="$top" 'f; $0==t{f=1}')"
+            echo "npm's latest: $top"
+          fi
+          todo=""
+          for v in $want; do
+            case "$v" in *[!0-9A-Za-z.-]*|'') echo "not a version: $v"; exit 1;; esac
+            [ -f "sdk/$v/manifest.json" ] || { echo "no release folder sdk/$v"; exit 1; }
+            if [ "$(npm view "@witbitz/sdk@$v" version 2>/dev/null)" = "$v" ]; then echo "already on npm: $v"; else todo="$todo $v"; fi
+          done
+          echo "to publish:${todo:- none}"
+          echo "TODO=$todo" >> "$GITHUB_ENV"
+      - name: Build, check (byte for byte against the release) and publish each, oldest first
         run: |
-          node --test tools/sdk-npm.test.mjs
-          node tools/sdk-npm.mjs "$V" --check "$RUNNER_TEMP/pkg"
-      - name: Publish
-        working-directory: ${{ runner.temp }}/pkg
-        run: npm publish --access public
+          for v in $TODO; do
+            out="$RUNNER_TEMP/pkg-$v"
+            node tools/sdk-npm.mjs "$v" --out "$out"
+            node tools/sdk-npm.mjs "$v" --check "$out"
+            # the newest release folder is `latest`; an older one published late must not take that tag
+            newest="$(ls sdk | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
+            if [ "$v" = "$newest" ]; then tag=latest; else tag="v$v"; fi
+            (cd "$out" && npm publish --access public --tag "$tag")
+            echo "published @witbitz/sdk@$v ($tag)"
+          done

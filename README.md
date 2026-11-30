@@ -20,7 +20,8 @@ The guide: https://witbitz.chat/docs/sdk · what changed in each version: https:
   folder never changes.
 - `tools/sdk-npm.mjs` — makes the npm package of a version: that folder unchanged, plus `package.json`, `README.md` and `LICENSE`.
   It checks every file against the folder and its manifest before anything is published (`tools/sdk-npm.test.mjs`).
-- `.github/workflows/npm-publish.yml` — publishes a version to npm with npm's trusted publishing: no token is stored anywhere,
+- `.github/workflows/npm-publish.yml` — publishes each new release to npm by itself when it is pushed here, with npm's trusted
+  publishing: no token is stored anywhere,
   and npm records where and from which commit each version was built (its provenance).
 
 ## Check it yourself
