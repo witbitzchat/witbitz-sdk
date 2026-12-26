@@ -56,7 +56,9 @@ jobs:
             node tools/sdk-npm.mjs "$v" --check "$out"
             # the newest release folder is `latest`; an older one published late must not take that tag
             newest="$(ls sdk | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
-            if [ "$v" = "$newest" ]; then tag=latest; else tag="v$v"; fi
+            # …and its tag must not read as a version (npm: "Tag name must not be a valid SemVer range: v4.28.0" — the first push of two
+            # releases at once, 2026-12-26): `previous`, moved each time
+            if [ "$v" = "$newest" ]; then tag=latest; else tag=previous; fi
             (cd "$out" && npm publish --access public --tag "$tag")
             echo "published @witbitz/sdk@$v ($tag)"
           done
